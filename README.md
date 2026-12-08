@@ -219,6 +219,19 @@ tree untouched and clones fresh locally.
   independent races against Overleaf's moving ref, so a figure arrived whole
   only if *both* were won — the square of one race's odds, and the reason
   figures used to land half-synced with the vector in and the bitmap missing.
+- **Cloud-sync conflict copies are ignored, loudly.** A file whose name ends in
+  ` (1)`, ` (2)`, … just before the extension, or that contains "conflicted
+  copy", is treated as something your sync client created rather than a figure
+  you named. figleaf refuses to convert or push it and says so once per run.
+
+  > Google Drive once left a `fig4 (1).ai` in `watched/prepress_vector/`.
+  > figleaf converted it as if it were a new figure and pushed
+  > `figures/vector/fig4 (1).pdf` and `figures/bitmap/fig4 (1).jpg` — names no
+  > `\includegraphics` would ever use — while the real `fig4.ai` had been
+  > displaced by the copy, so the figure in the paper silently stopped being
+  > updated. A conflict copy usually means the original could not be reconciled,
+  > which is why this warns rather than skipping quietly. If the copy *is* the
+  > good version, rename it to the real figure name.
 - **It refuses to start if it has nothing to watch.** An empty or nonexistent
   `WATCH_PATH_CONVERT` is reported and figleaf exits instead of running blind.
   That failure used to be silent and total: `fswatch` sits on a missing

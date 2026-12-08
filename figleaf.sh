@@ -57,6 +57,9 @@ source "${SCRIPT_DIR}/leaf_common.sh"
 # while figleaf was not running, and keeps duplicate/delayed events de-duped.
 HASH_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/leafsync/hashes/${OVERLEAF_ID:-default}"
 mkdir -p "$HASH_DIR"
+# Per-run markers so each conflict copy is reported once, not every poll.
+CONFLICT_WARNED_DIR="$RUN_DIR/conflict-warned.$$"
+mkdir -p "$CONFLICT_WARNED_DIR"
 
 # Refuse to run against a watch path that does not exist. Without this check the
 # failure is completely silent: fswatch sits on a missing directory without
@@ -107,6 +110,7 @@ function terminate_script {
     stop_fswatch
     rm -f "$FSWATCH_OUTPUT_FILE_FIGLEAF"
     rm -f "$last_successful_pull"
+    rm -rf "$CONFLICT_WARNED_DIR"
     exit
 }
 
@@ -118,6 +122,43 @@ trap terminate_script SIGINT SIGTERM SIGHUP
 
 shorten_path() {
     echo "$1" | awk -F'/' '{if(NF>2) print $(NF-2)"/"$(NF-1)"/"$NF; else print $0}'
+}
+
+# True (0) if this looks like a file a cloud-sync client created rather than one
+# a person named: Google Drive's "fig4 (1).ai" duplicate, or a Dropbox/Drive
+# "... conflicted copy ..." file. These are NOT figures. Converting one pushes a
+# second, unreferenced pair of outputs to Overleaf under a name no
+# \includegraphics will ever use, while the real figure quietly stops being
+# updated -- the sync client usually makes the copy *because* it could not
+# reconcile the original.
+#
+# The " (N)" form is matched only just before the extension, so a figure
+# deliberately named "fig4 (1)" would need renaming; that is the right trade for
+# how often the other case bites.
+is_conflict_copy() {
+    local b; b="$(basename "$1")"; b="${b%.*}"
+    case "$b" in
+        *" ("[0-9]")"|*" ("[0-9][0-9]")") return 0 ;;
+        *"conflicted copy"*|*"Conflicted Copy"*|*"conflicted-copy"*) return 0 ;;
+    esac
+    return 1
+}
+
+# Report a conflict copy once per run, loudly. Silently skipping it would leave
+# you wondering why a figure stopped reaching Overleaf.
+warn_conflict_copy() {
+    local f="$1" key
+    key=$(printf '%s' "$f" | shasum | awk '{print $1}')
+    [ -f "$CONFLICT_WARNED_DIR/$key" ] && return 0
+    : >"$CONFLICT_WARNED_DIR/$key"
+    echo
+    echo -e "${RED}Ignoring what looks like a cloud-sync conflict copy:${RESET}"
+    echo "  $(shorten_path "$f")"
+    echo -e "${RED}Not converted, not pushed. Your sync client made this copy, which usually"
+    echo -e "means it could not reconcile the original -- check that the correctly named"
+    echo -e "master is present and current, then delete the copy. If this copy IS the"
+    echo -e "good version, rename it to the real figure name.${RESET}"
+    echo
 }
 
 # True (0) if the figure's content matches what we last processed -- i.e. this
@@ -267,6 +308,7 @@ reconcile_startup() {
         [ -f "$f" ] || continue
         base="$(basename "$f")"
         case "$base" in ai[0-9]*) continue ;; esac   # skip Illustrator temp files
+        if is_conflict_copy "$f"; then warn_conflict_copy "$f"; continue; fi
         content_unchanged "$f" && continue
         CHANGED_FILES+=("$f")
         n=$((n + 1))
@@ -338,6 +380,10 @@ while true; do
                     # its "N more queued" count honest.
                     [ -z "$file" ] && continue
                     [ -f "$file" ] || continue
+                    if is_conflict_copy "$file"; then
+                        warn_conflict_copy "$file"
+                        continue
+                    fi
                     content_unchanged "$file" && continue
                     already_queued=0
                     for queued in "${CHANGED_FILES[@]}"; do
