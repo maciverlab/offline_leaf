@@ -2,6 +2,48 @@
 DEBUG=${DEBUG:-0}
 
 
+# Per-run markers so each conflict copy is reported once per run, not on every
+# poll. Keyed by PID so two watchers do not silence each other.
+CONFLICT_WARNED_DIR="${RUN_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/leafsync/run}/conflict-warned.$$"
+mkdir -p "$CONFLICT_WARNED_DIR" 2>/dev/null
+
+# True (0) if this looks like a file a cloud-sync client created rather than one
+# a person named: Google Drive's "fig4 (1).ai" duplicate, or a Dropbox/Drive
+# "... conflicted copy ..." file. These are NOT figures. Converting one pushes a
+# second, unreferenced pair of outputs to Overleaf under a name no
+# \includegraphics will ever use, while the real figure quietly stops being
+# updated -- the sync client usually makes the copy *because* it could not
+# reconcile the original.
+#
+# The " (N)" form is matched only just before the extension, so a figure
+# deliberately named "fig4 (1)" would need renaming; that is the right trade for
+# how often the other case bites.
+is_conflict_copy() {
+    local b; b="$(basename "$1")"; b="${b%.*}"
+    case "$b" in
+        *" ("[0-9]")"|*" ("[0-9][0-9]")") return 0 ;;
+        *"conflicted copy"*|*"Conflicted Copy"*|*"conflicted-copy"*) return 0 ;;
+    esac
+    return 1
+}
+
+# Report a conflict copy once per run, loudly. Silently skipping it would leave
+# you wondering why a figure stopped reaching Overleaf.
+warn_conflict_copy() {
+    local f="$1" key
+    key=$(printf '%s' "$f" | shasum | awk '{print $1}')
+    [ -f "$CONFLICT_WARNED_DIR/$key" ] && return 0
+    : >"$CONFLICT_WARNED_DIR/$key"
+    echo
+    echo -e "${RED}Ignoring what looks like a cloud-sync conflict copy:${RESET}"
+    echo "  $f"
+    echo -e "${RED}Not converted, not pushed. Your sync client made this copy, which usually"
+    echo -e "means it could not reconcile the original -- check that the correctly named"
+    echo -e "master is present and current, then delete the copy. If this copy IS the"
+    echo -e "good version, rename it to the real figure name.${RESET}"
+    echo
+}
+
 function relative_path() {
     prefix="$1"
     string="$2"

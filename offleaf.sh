@@ -60,6 +60,7 @@ function terminate_script {
     stop_fswatch
     rm -f "$FSWATCH_OUTPUT_FILE_OVERLEAF"
     rm -f "$last_successful_pull"
+    rm -rf "$CONFLICT_WARNED_DIR"
     exit
 }
 
@@ -115,6 +116,11 @@ function reconcile_startup {
         esac
         abs="${GIT_PATH}${relpath}"
         [ -f "$abs" ] || continue   # skip deletions; those are handled manually
+        # A sync client's "main (1).tex" is not an edit of yours. Committing one
+        # puts a duplicate of the document into the Overleaf project under a name
+        # nothing includes, and usually means the real file could not be
+        # reconciled -- so say so rather than skipping quietly.
+        if is_conflict_copy "$abs"; then warn_conflict_copy "$abs"; continue; fi
         echo "Reconciling pre-existing change: $relpath"
         git_operations 1 "$abs"
         found=1
@@ -228,6 +234,10 @@ while true; do
                     # reported by fswatch as several NoOp-delimited batches isn't
                     # committed/pushed more than once.
                     [ -z "$file" ] && continue
+                    if is_conflict_copy "$file"; then
+                        warn_conflict_copy "$file"
+                        continue
+                    fi
                     already_queued=0
                     for queued in "${CHANGED_FILES[@]}"; do
                         if [ "$file" == "$queued" ]; then
